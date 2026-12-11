@@ -1,8 +1,8 @@
 # @faable/flags
 
 Turn features on and off without deploying. The flags live in
-[Faable Flags](https://faable.com/docs/flags); your app sees a change within
-seconds.
+[Faable Flags](https://flags.faable.com), in a closed beta; your app sees a
+change within seconds.
 
 ```sh
 npm install @faable/flags

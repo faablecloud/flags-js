@@ -5,7 +5,7 @@
   "author": "Marc Pomar <marc@faable.com>",
   "license": "MIT",
   "type": "module",
-  "homepage": "https://faable.com/docs/flags",
+  "homepage": "https://github.com/faablecloud/flags-js#readme",
   "repository": {
     "type": "git",
     "url": "https://github.com/faablecloud/flags-js.git"
