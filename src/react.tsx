@@ -14,6 +14,7 @@ import type { FlagKey, FlagsClient, FlagsState, UserId } from './client.js'
 export {
   createFlagsClient,
   type FlagKey,
+  type FlagsAuth,
   type FlagsClient,
   type FlagsClientOptions,
   type FlagsState,
@@ -26,17 +27,23 @@ const Context = createContext<{ client: FlagsClient; userId: UserId } | null>(
 
 export interface FlagsProviderProps {
   client: FlagsClient
-  /** undefined: the session is still loading. null: nobody is logged in. */
-  userId: UserId
+  /**
+   * Not needed by a client with `auth`. Otherwise: undefined while the
+   * session loads, null when nobody is logged in.
+   */
+  userId?: UserId
   children?: ReactNode
 }
 
-export const FlagsProvider = ({
-  client,
-  userId,
-  children
-}: FlagsProviderProps) => {
-  useEffect(() => client.setUser(userId), [client, userId])
+export const FlagsProvider = (props: FlagsProviderProps) => {
+  const { client, userId, children } = props
+  const follows = client.followsSession === true
+  if (!follows && !('userId' in props)) {
+    throw new Error('<FlagsProvider> needs `userId`, or a client with `auth`')
+  }
+  useEffect(() => {
+    if (!follows) client.setUser(userId)
+  }, [client, follows, userId])
   const value = useMemo(() => ({ client, userId }), [client, userId])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
@@ -52,10 +59,11 @@ const useFlagsState = <T,>(
   const context = useContext(Context)
   if (!context) throw new Error('No <FlagsProvider> above this component')
   const { client, userId } = context
+  const follows = client.followsSession === true
   const value = useSyncExternalStore(
     client.subscribe,
-    () => pick(client.getStateFor(userId)),
-    () => pick(client.getInitialStateFor(userId))
+    () => pick(follows ? client.getState() : client.getStateFor(userId)),
+    () => pick(client.getInitialStateFor(follows ? undefined : userId))
   )
   return { value, client }
 }

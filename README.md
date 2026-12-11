@@ -50,28 +50,33 @@ Outside Fastify: `flags.isEnabled('export', { id: userId })`. It never waits and
 never throws.
 
 ```tsx
-import { createFlagsClient, Feature, FlagsProvider, useFlag } from '@faable/flags/react'
+import { createFlagsClient, Feature, FlagsProvider } from '@faable/flags/react'
+import { auth } from './auth' // your Faable Auth client, from @faable/auth-js
 
-const flags = createFlagsClient({ url: '/features', getToken })
+const flags = createFlagsClient({ url: '/features', auth })
 
-<FlagsProvider client={flags} userId={loading ? undefined : (user?.id ?? null)}>
+<FlagsProvider client={flags}>
   <Feature flag="export" fallback={<NotYet />} loading={<Spinner />}>
     <Export />
   </Feature>
 </FlagsProvider>
 ```
 
-`userId` is `undefined` while the session loads and `null` when nobody is logged
-in. On a change of user everything is forgotten at once.
+`auth` gives it the user and the token. When the user changes, everything is
+forgotten at once.
+
+With another login, say it yourself: `createFlagsClient({ url, getToken })` and
+`<FlagsProvider client={flags} userId={…}>`, where `userId` is `undefined` while
+the session loads and `null` when nobody is logged in.
 
 ## Without a backend
 
-Use a web key, and the **ID token** of Faable Auth for what is in preview:
+Use a web key, and Faable Auth for what is in preview:
 
 ```ts
 const flags = createFlagsClient({
   publicKey: 'flp_…',
-  getIdToken,
+  auth,
   fallback: ['reports']
 })
 ```

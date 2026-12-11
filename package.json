@@ -70,6 +70,7 @@
     "react": { "optional": true }
   },
   "devDependencies": {
+    "@faable/auth-js": "^3.15.0",
     "@trivago/prettier-plugin-sort-imports": "^6.0.2",
     "@types/node": "^26.6.6",
     "@types/react": "^19.0.0",

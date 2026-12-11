@@ -13,7 +13,27 @@ export interface FlagsState {
   readonly tags: ReadonlyMap<FlagKey, readonly string[]>
 }
 
+type Session = {
+  access_token: string
+  id_token?: string
+  user?: { sub?: string; id?: string } | null
+}
+
+/** Who it is. Without a name for them, the token tells one from another. */
+const userOf = (s: Session | null): string | null =>
+  s && (s.user?.sub ?? s.user?.id ?? s.access_token)
+
+/** What is asked of a Faable Auth client (`@faable/auth-js`). */
+export interface FlagsAuth {
+  getSession(): Promise<{ data: { session: Session | null } }>
+  onAuthStateChange(
+    listener: (event: string, session: Session | null) => void
+  ): { data: { subscription: { unsubscribe(): void } } }
+}
+
 export interface FlagsClient {
+  /** It knows the user by itself, from `auth`: nobody has to call setUser. */
+  readonly followsSession?: boolean
   setUser(id: UserId): void
   isEnabled(flag: FlagKey): boolean
   /** The ones that are on; with a tag, only those that have it. */
@@ -29,6 +49,8 @@ export interface FlagsClient {
 }
 
 interface CommonOptions {
+  /** Your Faable Auth client: gives the user, and the token to read with. */
+  auth?: FlagsAuth
   /** Known beforehand: the server already put them in the page. */
   initial?: FlagKey[]
   /** Also ask every so often, while the tab is visible. Default: false. */
@@ -39,7 +61,7 @@ interface CommonOptions {
 export interface BackendOptions extends CommonOptions {
   /** The features route of your own API. */
   url: string
-  /** The access token for your API. Without it, the session cookie goes. */
+  /** The token for your API, without `auth`. With neither, the cookies go. */
   getToken?: () => Promise<string | null>
   publicKey?: undefined
 }
@@ -47,7 +69,7 @@ export interface BackendOptions extends CommonOptions {
 export interface PublicOptions extends CommonOptions {
   /** The web key (`flp_…`), for a site without a backend. */
   publicKey: string
-  /** The ID token of Faable Auth. Without it, only what is on for all. */
+  /** The ID token, without `auth`. With neither, only what is on for all. */
   getIdToken?: () => Promise<string | null>
   /** On when the flags could not be read. */
   fallback?: FlagKey[]
@@ -107,8 +129,18 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
   const fallback: ReadonlySet<string> = new Set(
     isPublic ? (options.fallback ?? []) : []
   )
+  const { auth } = options
+  const getToken =
+    (isPublic ? options.getIdToken : options.getToken) ??
+    (auth &&
+      (async () => {
+        const { session } = (await auth.getSession()).data
+        // It changed hands while asking: that is somebody else's token.
+        if (userOf(session) !== user) return null
+        return (isPublic ? session?.id_token : session?.access_token) ?? null
+      }))
   // Nobody to ask for: without a token only the released ones matter.
-  const asksForUser = !isPublic || options.getIdToken !== undefined
+  const asksForUser = !isPublic || getToken !== undefined
   const base = isPublic
     ? `${(options.baseUrl ?? 'https://flags.faable.com').replace(/\/+$/, '')}/v1/web/${encodeURIComponent(options.publicKey)}`
     : ''
@@ -216,7 +248,6 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
   let personalSeq = 0
   const readPersonal = async () => {
     const seq = ++personalSeq
-    const getToken = isPublic ? options.getIdToken : options.getToken
     let answer: Answer | null = null
     try {
       const token = getToken ? await getToken() : null
@@ -291,19 +322,29 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
     if (isPublic) void read({ released: true, personal: false })
   }
 
+  const setUser = (id: UserId) => {
+    if (closed || id === user) return
+    // `initial` survives the session loading, not a change of user.
+    if (known || id === null) start = null
+    if (id !== undefined) known = true
+    user = id
+    personal = empty()
+    personalSeq++ // whatever is on its way was for somebody else
+    attempts = 0
+    update()
+    if (typeof id === 'string') void read({ released: false, personal: true })
+  }
+
+  // The first one comes by itself, once auth knows whether there is a session.
+  const following =
+    auth && hasPage()
+      ? auth.onAuthStateChange((_event, session) => setUser(userOf(session)))
+          .data.subscription
+      : undefined
+
   return {
-    setUser: id => {
-      if (closed || id === user) return
-      // `initial` survives the session loading, not a change of user.
-      if (known || id === null) start = null
-      if (id !== undefined) known = true
-      user = id
-      personal = empty()
-      personalSeq++ // whatever is on its way was for somebody else
-      attempts = 0
-      update()
-      if (typeof id === 'string') void read({ released: false, personal: true })
-    },
+    followsSession: auth !== undefined,
+    setUser,
     isEnabled: flag => state.features.has(flag),
     enabled: ({ tag } = {}) => withTag(state, tag).sort(),
     getState: () => state,
@@ -329,6 +370,7 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
     },
     close: () => {
       closed = true
+      following?.unsubscribe()
       clearTimeout(retry)
       clearInterval(every)
       listeners.clear()
