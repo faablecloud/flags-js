@@ -1,0 +1,74 @@
+import Fastify, { type FastifyRequest } from 'fastify'
+import { expect, test } from 'vitest'
+import flagsPlugin from '../src/fastify.js'
+import type { Flags } from '../src/index.js'
+import { createTestFlags } from '../src/testing.js'
+
+/** `preview` is on for ana only. */
+const flagsFor = (): Flags & { closed: boolean } => {
+  const base = createTestFlags({ on: ['live'] })
+  return {
+    ...base,
+    closed: false,
+    forUser: user => ({
+      isEnabled: f => f === 'live' || (f === 'preview' && user?.id === 'ana'),
+      enabled: () => (user?.id === 'ana' ? ['live', 'preview'] : ['live'])
+    }),
+    close() {
+      this.closed = true
+    }
+  }
+}
+
+const build = async () => {
+  const flags = flagsFor()
+  const app = Fastify()
+  const auth = async (req: FastifyRequest, reply: any) => {
+    const id = req.headers['x-user']
+    if (!id) return reply.code(401).send({ error: 'unauthorized' })
+    ;(req as { user_id?: string }).user_id = String(id)
+  }
+  // Somebody asks before it is known who it is.
+  app.addHook('onRequest', async req => void req.flags?.isEnabled('preview'))
+  await app.register(flagsPlugin, {
+    flags,
+    features: { path: '/features', preHandler: auth }
+  })
+  app.get(
+    '/report',
+    { preHandler: [auth, app.requireFlag('preview')] },
+    async () => ({ ok: true })
+  )
+  app.get('/same', { preHandler: auth }, async req => ({
+    same: req.flags === req.flags
+  }))
+  const get = (url: string, user?: string) =>
+    app.inject({ url, headers: user ? { 'x-user': user } : {} })
+  return { app, flags, get }
+}
+
+test('requireFlag: 401 first, then 403, then in', async () => {
+  const { get } = await build()
+  expect((await get('/report')).statusCode).toBe(401)
+  const no = await get('/report', 'bob')
+  expect(no.statusCode).toBe(403)
+  expect(no.json()).toEqual({ error: 'feature_disabled', feature: 'preview' })
+  expect(no.headers['cache-control']).toBe('no-store')
+  expect((await get('/report', 'ana')).json()).toEqual({ ok: true })
+})
+
+test('/features gives each user their own, and nothing without one', async () => {
+  const { get } = await build()
+  const ana = await get('/features', 'ana')
+  expect(ana.json()).toEqual({ features: ['live', 'preview'] })
+  expect(ana.headers['cache-control']).toBe('private, no-store')
+  expect((await get('/features', 'bob')).json()).toEqual({ features: ['live'] })
+  expect((await get('/features')).statusCode).toBe(401)
+})
+
+test('one snapshot per request, and it ends with the app', async () => {
+  const { app, flags, get } = await build()
+  expect((await get('/same', 'ana')).json()).toEqual({ same: true })
+  await app.close()
+  expect(flags.closed).toBe(true)
+})

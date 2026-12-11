@@ -1,0 +1,61 @@
+import type { FlagsClient, FlagsState } from './client.js'
+import type { FlagKey, Flags } from './index.js'
+
+export interface TestFlags extends Flags {
+  /** Turns a flag on or off, as somebody in the console would. */
+  set(flag: FlagKey, on: boolean): void
+}
+
+/** The server side without a network: `on` is on for everybody, the rest off. */
+export const createTestFlags = (
+  options: { on?: FlagKey[] } = {}
+): TestFlags => {
+  let on: ReadonlySet<string> = new Set(options.on ?? [])
+  let revision = 1
+  const listeners = new Set<() => void>()
+  return {
+    ready: async () => {},
+    isEnabled: flag => on.has(flag),
+    forUser: () => {
+      const held = on
+      return {
+        isEnabled: flag => held.has(flag),
+        enabled: () => [...held].sort() as FlagKey[]
+      }
+    },
+    onChange: listener => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    status: () => ({ source: 'network', revision }),
+    close: () => listeners.clear(),
+    set: (flag, value) => {
+      const next = new Set(on)
+      if (value) next.add(flag)
+      else next.delete(flag)
+      on = next
+      revision++
+      for (const listener of [...listeners]) listener()
+    }
+  }
+}
+
+/** The browser side without a network. */
+export const createTestFlagsClient = (
+  options: { on?: FlagKey[]; status?: FlagsState['status'] } = {}
+): FlagsClient => {
+  const state: FlagsState = {
+    status: options.status ?? 'ready',
+    features: new Set(options.on ?? [])
+  }
+  return {
+    setUser: () => {},
+    isEnabled: flag => state.features.has(flag),
+    getState: () => state,
+    getStateFor: () => state,
+    getInitialStateFor: () => state,
+    refresh: async () => {},
+    subscribe: () => () => {},
+    close: () => {}
+  }
+}

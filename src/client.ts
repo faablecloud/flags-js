@@ -1,0 +1,319 @@
+import type { FlagKey } from './index.js'
+
+export type { FlagKey } from './index.js'
+
+/** undefined: the session is still loading. null: nobody is logged in. */
+export type UserId = string | null | undefined
+
+export interface FlagsState {
+  readonly status: 'loading' | 'ready' | 'error'
+  readonly features: ReadonlySet<FlagKey>
+}
+
+export interface FlagsClient {
+  setUser(id: UserId): void
+  isEnabled(flag: FlagKey): boolean
+  getState(): FlagsState
+  /** What the state is for that user, even before setUser is called. */
+  getStateFor(id: UserId): FlagsState
+  /** What it was before anything was read: for server rendering. */
+  getInitialStateFor(id: UserId): FlagsState
+  refresh(): Promise<void>
+  subscribe(listener: () => void): () => void
+  close(): void
+}
+
+interface CommonOptions {
+  /** Known beforehand: the server already put them in the page. */
+  initial?: FlagKey[]
+  /** Also ask every so often, while the tab is visible. Default: false. */
+  refreshMs?: number | false
+  fetch?: typeof fetch
+}
+
+export interface BackendOptions extends CommonOptions {
+  /** The features route of your own API. */
+  url: string
+  /** The access token for your API. Without it, the session cookie goes. */
+  getToken?: () => Promise<string | null>
+  publicKey?: undefined
+}
+
+export interface PublicOptions extends CommonOptions {
+  /** The web key (`flp_…`), for a site without a backend. */
+  publicKey: string
+  /** The ID token of Faable Auth. Without it, only what is on for all. */
+  getIdToken?: () => Promise<string | null>
+  /** On when the flags could not be read. */
+  fallback?: FlagKey[]
+  url?: undefined
+  /** Another server than https://flags.faable.com. */
+  baseUrl?: string
+}
+
+export type FlagsClientOptions = BackendOptions | PublicOptions
+
+type Answer = { revision: number; features: ReadonlySet<string> }
+/** One of the things to read, and how it went. */
+type Part = { answer: Answer | null; failed: boolean }
+
+const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
+const FOCUS_MS = 30_000
+const TIMEOUT_MS = 10_000
+const NONE: ReadonlySet<string> = new Set()
+
+const hasPage = () =>
+  typeof window !== 'undefined' && typeof document !== 'undefined'
+const hidden = () => hasPage() && document.visibilityState === 'hidden'
+
+const sameState = (a: FlagsState, b: FlagsState) =>
+  a.status === b.status &&
+  a.features.size === b.features.size &&
+  [...a.features].every(f => b.features.has(f))
+
+const parse = (raw: unknown): Answer => {
+  const { features, revision } = (raw ?? {}) as Record<string, unknown>
+  if (!Array.isArray(features) || !features.every(f => typeof f === 'string')) {
+    throw new Error('the answer makes no sense')
+  }
+  return {
+    revision: typeof revision === 'number' ? revision : 0,
+    features: new Set(features as string[])
+  }
+}
+
+export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
+  const isPublic = options.publicKey !== undefined
+  const doFetch: typeof fetch =
+    options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+  const initial: ReadonlySet<string> | null = options.initial
+    ? new Set(options.initial)
+    : null
+  const fallback: ReadonlySet<string> = new Set(
+    isPublic ? (options.fallback ?? []) : []
+  )
+  // Nobody to ask for: without a token only the released ones matter.
+  const asksForUser = !isPublic || options.getIdToken !== undefined
+  const base = isPublic
+    ? `${(options.baseUrl ?? 'https://flags.faable.com').replace(/\/+$/, '')}/v1/web/${encodeURIComponent(options.publicKey)}`
+    : ''
+
+  const empty = (): Part => ({ answer: null, failed: false })
+  let user: UserId
+  let known = false // somebody has been set: `initial` was for the first one
+  let released = empty() // public mode: what is on for everybody
+  let personal = empty() // what is on for `user`
+  let closed = false
+  let readAt = 0
+  let attempts = 0
+  let retry: ReturnType<typeof setTimeout> | undefined
+  const listeners = new Set<() => void>()
+
+  // ------------------------------------------------------------ state
+  const compute = (
+    id: UserId,
+    pub: Part,
+    own: Part,
+    start: ReadonlySet<string> | null
+  ): FlagsState => {
+    if (!isPublic) {
+      if (own.answer) return { status: 'ready', features: own.answer.features }
+      // `initial` belongs to whoever the page was rendered for.
+      if (start && id !== null) return { status: 'ready', features: start }
+      if (id === null) return { status: 'ready', features: NONE }
+      return { status: own.failed ? 'error' : 'loading', features: NONE }
+    }
+    const features =
+      own.answer && pub.answer
+        ? // The newest; on a tie, the one that knows the user.
+          pub.answer.revision > own.answer.revision
+          ? pub.answer.features
+          : own.answer.features
+        : (own.answer?.features ??
+          (start && id !== null ? start : undefined) ??
+          pub.answer?.features ??
+          (pub.failed ? fallback : (start ?? NONE)))
+    const needsUser = asksForUser && id !== null
+    const part = needsUser ? own : pub
+    const status = part.answer
+      ? 'ready'
+      : start && id !== null
+        ? 'ready'
+        : id !== undefined && part.failed
+          ? 'error'
+          : 'loading'
+    return { status, features }
+  }
+
+  /** The state if `id` were the user, from what is known now. */
+  const stateOf = (id: UserId): FlagsState => {
+    const own = id === user ? personal : empty()
+    return compute(id, released, own, !known || id === user ? start : null)
+  }
+  let start = initial
+
+  let state = compute(undefined, released, personal, start)
+  let guess: { id: UserId; of: FlagsState; state: FlagsState } | null = null
+  // Three at most: on a server the client outlives many users.
+  const pristine = new Map<string, FlagsState>()
+
+  const update = () => {
+    const next = stateOf(user)
+    if (sameState(state, next)) return
+    state = next
+    for (const listener of [...listeners]) listener()
+  }
+
+  // ---------------------------------------------------------- reading
+  const get = async (url: string, init: RequestInit): Promise<Answer> => {
+    const abort = new AbortController()
+    const timeout = setTimeout(() => abort.abort(), TIMEOUT_MS)
+    try {
+      const res = await doFetch(url, { ...init, signal: abort.signal })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      return parse(await res.json())
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  let releasedSeq = 0
+  const readReleased = async () => {
+    const seq = ++releasedSeq
+    let answer: Answer | null = null
+    try {
+      answer = await get(`${base}/released`, { credentials: 'omit' })
+    } catch {}
+    if (closed || seq !== releasedSeq) return
+    const older =
+      answer && released.answer && answer.revision < released.answer.revision
+    if (answer && !older) released = { answer, failed: false }
+    if (!answer) released = { ...released, failed: true }
+    update()
+  }
+
+  let personalSeq = 0
+  const readPersonal = async () => {
+    const seq = ++personalSeq
+    const getToken = isPublic ? options.getIdToken : options.getToken
+    let answer: Answer | null = null
+    try {
+      const token = getToken ? await getToken() : null
+      if (getToken && !token) throw new Error('no token')
+      // The user may have changed while the token came: not sent then.
+      if (closed || seq !== personalSeq) return
+      answer = await get(isPublic ? `${base}/features` : options.url, {
+        cache: 'no-store',
+        credentials: isPublic ? 'omit' : getToken ? 'same-origin' : 'include',
+        headers: token ? { authorization: `Bearer ${token}` } : {}
+      })
+    } catch {}
+    // Late: somebody else is the user now, or something newer was asked.
+    if (closed || seq !== personalSeq) return
+    personal = answer
+      ? { answer, failed: false }
+      : { ...personal, failed: true }
+    if (answer) start = null
+    update()
+  }
+
+  const read = async (what: { released: boolean; personal: boolean }) => {
+    if (closed) return
+    clearTimeout(retry)
+    retry = undefined
+    readAt = Date.now()
+    await Promise.all([
+      what.released && isPublic ? readReleased() : null,
+      what.personal && asksForUser && typeof user === 'string'
+        ? readPersonal()
+        : null
+    ])
+    if (closed || retry) return
+    // Once read it is kept, and the next read is the next refresh. Never
+    // read, it is tried again. Not from a hidden tab: coming back does it.
+    const missing =
+      (isPublic && released.failed && !released.answer) ||
+      (typeof user === 'string' && personal.failed && !personal.answer)
+    if (!missing) {
+      attempts = 0
+      return
+    }
+    const wait = RETRY_MS[Math.min(attempts++, RETRY_MS.length - 1)]
+    retry = setTimeout(() => {
+      retry = undefined
+      if (!hidden()) void refresh()
+    }, wait)
+  }
+
+  const refresh = () => read({ released: true, personal: true })
+
+  // ------------------------------------------------------------- page
+  const onReturn = () => {
+    if (hidden()) return
+    // A retry that came due while hidden is still owed.
+    const owed = attempts > 0 && !retry
+    if (!owed && Date.now() - readAt < FOCUS_MS) return
+    if (isPublic || typeof user === 'string') void refresh()
+  }
+  let every: ReturnType<typeof setInterval> | undefined
+  if (hasPage()) {
+    document.addEventListener('visibilitychange', onReturn)
+    window.addEventListener('online', onReturn)
+    if (options.refreshMs) {
+      every = setInterval(
+        () => {
+          if (!hidden()) void refresh()
+        },
+        Math.max(options.refreshMs, 1_000)
+      )
+    }
+    if (isPublic) void read({ released: true, personal: false })
+  }
+
+  return {
+    setUser: id => {
+      if (closed || id === user) return
+      // `initial` survives the session loading, not a change of user.
+      if (known || id === null) start = null
+      if (id !== undefined) known = true
+      user = id
+      personal = empty()
+      personalSeq++ // whatever is on its way was for somebody else
+      attempts = 0
+      update()
+      if (typeof id === 'string') void read({ released: false, personal: true })
+    },
+    isEnabled: flag => state.features.has(flag),
+    getState: () => state,
+    getStateFor: id => {
+      if (id === user) return state
+      if (guess && guess.id === id && guess.of === state) return guess.state
+      guess = { id, of: state, state: stateOf(id) }
+      return guess.state
+    },
+    getInitialStateFor: id => {
+      const kind = id === null ? 'null' : typeof id
+      let found = pristine.get(kind)
+      if (!found) {
+        found = compute(id, empty(), empty(), id === null ? null : initial)
+        pristine.set(kind, found)
+      }
+      return found
+    },
+    refresh,
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    close: () => {
+      closed = true
+      clearTimeout(retry)
+      clearInterval(every)
+      listeners.clear()
+      if (hasPage()) {
+        document.removeEventListener('visibilitychange', onReturn)
+        window.removeEventListener('online', onReturn)
+      }
+    }
+  }
+}

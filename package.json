@@ -1,0 +1,87 @@
+{
+  "name": "@faable/flags",
+  "version": "0.0.0-dev",
+  "description": "Faable Flags: turn features on and off without deploying — for Node, Fastify, the browser and React",
+  "author": "Marc Pomar <marc@faable.com>",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://faable.com/docs/flags",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/faablecloud/flags-js.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "browser": "./dist/server-only.js",
+      "default": "./dist/index.js"
+    },
+    "./fastify": {
+      "types": "./dist/fastify.d.ts",
+      "browser": "./dist/server-only.js",
+      "default": "./dist/fastify.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/react": {
+      "types": "./dist/testing-react.d.ts",
+      "default": "./dist/testing-react.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "./dist/server-only.js"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\" \"tests/**/*.{ts,tsx}\" \"*.md\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.{ts,tsx}\" \"*.md\""
+  },
+  "peerDependencies": {
+    "fastify": "^5.0.0",
+    "fastify-plugin": "^5.0.0",
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "fastify": { "optional": true },
+    "fastify-plugin": { "optional": true },
+    "react": { "optional": true }
+  },
+  "devDependencies": {
+    "@trivago/prettier-plugin-sort-imports": "^6.0.2",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "fastify": "^5.12.8",
+    "fastify-plugin": "^5.0.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.10.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.1"
+  }
+}
