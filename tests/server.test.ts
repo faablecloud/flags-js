@@ -286,3 +286,25 @@ test('what is on with a tag; a service without tags, or broken ones, is no tags'
   expect(other.isEnabled('c')).toBe(true)
   expect(other.forUser().enabled({ tag: 'shop' })).toEqual([])
 })
+
+test('expect: warns once of the flags that are not there', async () => {
+  const logger = quiet()
+  const flags = make({
+    logger,
+    expect: ['a', 'nope', 'neither', 'forced'],
+    overrides: { forced: true }
+  })
+  await flags.ready()
+  flags.isEnabled('nope')
+  expect(logger.warn.mock.calls).toEqual([
+    ['[faable flags] not in Faable Flags, so they are off: nope, neither']
+  ])
+})
+
+test('expect: says nothing when they are all there, or nothing was read', async () => {
+  const logger = quiet()
+  await make({ logger, expect: ['a', 'b'] }).ready()
+  reply = { status: 500 }
+  await make({ logger, expect: ['nope'], cacheFile: false }).ready()
+  expect(logger.warn).not.toHaveBeenCalled()
+})

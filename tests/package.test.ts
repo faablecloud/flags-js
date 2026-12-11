@@ -56,13 +56,14 @@ test('plain Node: every entry loads, and testing needs no React', () => {
 test('declared flags: a misspelled one does not compile', () => {
   const root = dir()
   const file = join(root, 'a.tsx')
-  const check = (flag: string) => {
+  const check = (flag: string, declared: string) => {
     writeFileSync(
       file,
-      `import { createFlags } from '@faable/flags'
+      `import { createFlags, type Flag } from '@faable/flags'
        import { Feature, useFlag } from '@faable/flags/react'
-       declare module '@faable/flags' { interface FlagRegistry { reports: true } }
+       declare module '@faable/flags' { ${declared} }
        createFlags().isEnabled('${flag}')
+       export const named: Flag = '${flag}'
        export const A = () => { useFlag('${flag}'); return <Feature flag="${flag}" /> }`
     )
     try {
@@ -85,6 +86,11 @@ test('declared flags: a misspelled one does not compile', () => {
       return String((err as { stdout: Buffer }).stdout).split('TS2').length - 1
     }
   }
-  expect(check('reports')).toBe(0)
-  expect(check('repotrs')).toBe(3)
-}, 30_000)
+  for (const declared of [
+    'interface FlagRegistry { reports: true }',
+    "interface Register { flags: readonly ['reports', 'export'] }"
+  ]) {
+    expect(check('reports', declared)).toBe(0)
+    expect(check('repotrs', declared)).toBe(4)
+  }
+}, 60_000)

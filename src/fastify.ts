@@ -9,22 +9,41 @@ import type { FlagKey, FlagSnapshot, Flags } from './index.js'
 
 declare module 'fastify' {
   interface FastifyRequest {
-    /** The flags of whoever makes this request. */
+    /**
+     * The flags of whoever makes this request.
+     *
+     * @example
+     * ```ts
+     * if (req.flags.isEnabled('export')) { … }
+     * ```
+     */
     readonly flags: FlagSnapshot
   }
   interface FastifyInstance {
-    /** A preHandler that answers 403 unless the flag is on. */
-    requireFlag(flag: FlagKey): preHandlerAsyncHookHandler
+    /**
+     * A preHandler that answers 403 unless the flag is on. With several, unless
+     * they all are. Put it after the one that says who it is.
+     *
+     * @example
+     * ```ts
+     * app.get('/export', { preHandler: [authenticate, app.requireFlag('export')] }, handler)
+     * ```
+     */
+    requireFlag(flag: FlagKey | readonly FlagKey[]): preHandlerAsyncHookHandler
   }
 }
 
+/** What the plugin takes. */
 export interface FlagsPluginOptions {
+  /** The one `createFlags` gives you. */
   flags: Flags
   /** Who makes the request. Default: `req.user_id`. */
   getUserId?: (req: FastifyRequest) => string | null | undefined
   /** Serves the user's flags to the frontend. */
   features?: {
+    /** Where: what `createFlagsClient` has as `url`. */
     path: string
+    /** What runs before: the one that says who it is. */
     preHandler?: preHandlerHookHandler | preHandlerHookHandler[]
   }
 }
@@ -51,15 +70,23 @@ const plugin = async (app: FastifyInstance, options: FlagsPluginOptions) => {
     }
   })
 
-  app.decorate('requireFlag', (flag: FlagKey): preHandlerAsyncHookHandler => {
-    return async (req, reply) => {
-      if (req.flags.isEnabled(flag)) return
-      return reply
-        .code(403)
-        .header('cache-control', 'no-store')
-        .send({ error: 'feature_disabled', feature: flag })
+  app.decorate(
+    'requireFlag',
+    (need: FlagKey | readonly FlagKey[]): preHandlerAsyncHookHandler => {
+      const needed: readonly FlagKey[] =
+        typeof need === 'string' ? [need] : [...need]
+      // It would let everybody in.
+      if (!needed.length) throw new Error('requireFlag needs a flag')
+      return async (req, reply) => {
+        const off = needed.find(flag => !req.flags.isEnabled(flag))
+        if (off === undefined) return
+        return reply
+          .code(403)
+          .header('cache-control', 'no-store')
+          .send({ error: 'feature_disabled', feature: off })
+      }
     }
-  })
+  )
 
   if (options.features) {
     const { path, preHandler } = options.features
@@ -76,4 +103,21 @@ const plugin = async (app: FastifyInstance, options: FlagsPluginOptions) => {
   app.addHook('onClose', async () => flags.close())
 }
 
-export default fp(plugin, { name: '@faable/flags', fastify: '5.x' })
+/**
+ * Faable Flags in Fastify: `req.flags`, `app.requireFlag` and, with
+ * `features`, the route your frontend reads.
+ *
+ * @example
+ * ```ts
+ * import flagsPlugin from '@faable/flags/fastify'
+ *
+ * await app.register(flagsPlugin, {
+ *   flags: createFlags({ logger: app.log }),
+ *   getUserId: req => req.user_id,
+ *   features: { path: '/features', preHandler: authenticate }
+ * })
+ * ```
+ */
+const flagsPlugin = fp(plugin, { name: '@faable/flags', fastify: '5.x' })
+
+export default flagsPlugin

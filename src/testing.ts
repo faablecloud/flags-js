@@ -1,17 +1,29 @@
 import { type FlagsClient, type FlagsState, withTag } from './client.js'
 import type { FlagKey, Flags } from './index.js'
 
-/** `{ export: ['shop'] }` */
-export type TestTags = Partial<Record<FlagKey, string[]>>
+/** The tags of each flag: `{ export: ['shop'] }`. */
+export type TestTags = Partial<Record<FlagKey, readonly string[]>>
 
+/** What {@link createTestFlags} gives. */
 export interface TestFlags extends Flags {
   /** Turns a flag on or off, as somebody in the console would. */
   set(flag: FlagKey, on: boolean): void
 }
 
-/** The server side without a network: `on` is on for everybody, the rest off. */
+/**
+ * The flags of your backend, for its tests: no network. `on` is on for
+ * everybody, and the rest off.
+ *
+ * @example
+ * ```ts
+ * const flags = createTestFlags({ on: ['export'] })
+ * const app = buildApp({ flags })
+ *
+ * flags.set('export', false)
+ * ```
+ */
 export const createTestFlags = (
-  options: { on?: FlagKey[]; tags?: TestTags } = {}
+  options: { on?: readonly FlagKey[]; tags?: TestTags } = {}
 ): TestFlags => {
   let on: ReadonlySet<string> = new Set(options.on ?? [])
   let revision = 1
@@ -49,10 +61,10 @@ export const createTestFlags = (
   }
 }
 
-/** The browser side without a network. */
+/** The flags of your frontend, for its tests: no network. In React, use `TestFlagsProvider`. */
 export const createTestFlagsClient = (
   options: {
-    on?: FlagKey[]
+    on?: readonly FlagKey[]
     tags?: TestTags
     status?: FlagsState['status']
   } = {}
@@ -60,7 +72,9 @@ export const createTestFlagsClient = (
   const state: FlagsState = {
     status: options.status ?? 'ready',
     features: new Set(options.on ?? []),
-    tags: new Map(Object.entries(options.tags ?? {}) as [FlagKey, string[]][])
+    tags: new Map(
+      Object.entries(options.tags ?? {}) as [FlagKey, readonly string[]][]
+    )
   }
   return {
     setUser: () => {},

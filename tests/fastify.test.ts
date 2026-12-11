@@ -95,3 +95,17 @@ test('/features carries the tags of what is on, and of nothing else', async () =
   })
   await app.close()
 })
+
+test('requireFlag with several: all of them, and says which is off', async () => {
+  const app = Fastify()
+  const flags = createTestFlags({ on: ['a'] })
+  await app.register(flagsPlugin, { flags })
+  const needs = ['a', 'b'] as const
+  app.get('/', { preHandler: app.requireFlag(needs) }, async () => 'in')
+  const no = await app.inject('/')
+  expect(no.statusCode).toBe(403)
+  expect(no.json().feature).toBe('b')
+  flags.set('b', true)
+  expect((await app.inject('/')).body).toBe('in')
+  expect(() => app.requireFlag([])).toThrow('needs a flag')
+})

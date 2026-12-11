@@ -3,13 +3,28 @@ import type { FlagKey, FlagsState } from './client.js'
 import { FlagsProvider } from './react.js'
 import { type TestTags, createTestFlagsClient } from './testing.js'
 
+/** What {@link TestFlagsProvider} takes. */
 export interface TestFlagsProviderProps {
-  on?: FlagKey[]
+  /** The flags that are on: the rest are off. */
+  on?: readonly FlagKey[]
   tags?: TestTags
+  /** `'loading'`, to see what is shown meanwhile. Default: `'ready'`. */
   status?: FlagsState['status']
   children?: ReactNode
 }
 
+/**
+ * In place of `<FlagsProvider>` in your tests: no network.
+ *
+ * @example
+ * ```tsx
+ * render(
+ *   <TestFlagsProvider on={['export']}>
+ *     <Page />
+ *   </TestFlagsProvider>
+ * )
+ * ```
+ */
 export const TestFlagsProvider = ({
   on = [],
   tags,

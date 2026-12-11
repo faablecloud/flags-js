@@ -46,6 +46,8 @@ app.get(
 await flags.ready()
 ```
 
+`requireFlag(['export', 'reports'])` asks for both.
+
 Outside Fastify: `flags.isEnabled('export', { id: userId })`. It never waits and
 never throws.
 
@@ -68,6 +70,30 @@ forgotten at once.
 With another login, say it yourself: `createFlagsClient({ url, getToken })` and
 `<FlagsProvider client={flags} userId={…}>`, where `userId` is `undefined` while
 the session loads and `null` when nobody is logged in.
+
+`useFlag('export')` is a boolean, false while it loads. `useFlagState('export')`
+is `'on'`, `'off'` or `'loading'`. Both, and `<Feature>`, also take a list: all
+of them have to be on.
+
+### Whole pages
+
+Say what each path needs, and ask about any of them:
+
+```tsx
+import { createFlagRules, useFlagRules } from '@faable/flags/react'
+
+const pages = createFlagRules({
+  '/reports/*': 'reports', // /reports and all below it
+  '/teams/:id': ['teams', 'profiles'] // both
+})
+
+const page = useFlagRules(pages)
+page('/reports/2026') // 'on', 'off' or 'loading'
+```
+
+Several rules can match a path: it needs the flags of them all. One that no rule
+matches is on. While it is `'loading'`, wait: do not redirect. With any router;
+where there is no React, `pages.check(path, client.getState())`.
 
 ## Without a backend
 
@@ -116,13 +142,19 @@ import { TestFlagsProvider } from '@faable/flags/testing/react'
 render(<TestFlagsProvider on={['export']}><Page /></TestFlagsProvider>)
 ```
 
-Declare your flags and a misspelled one will not compile:
+Declare your flags, where both your backend and your frontend import them, and a
+misspelled one will not compile:
 
 ```ts
+export const FLAGS = ['reports', 'export'] as const
+
 declare module '@faable/flags' {
-  interface FlagRegistry {
-    reports: true
-    export: true
+  interface Register {
+    flags: typeof FLAGS
   }
 }
 ```
+
+Then `Flag`, exported by the package, is the type of their names. And
+`createFlags({ expect: FLAGS })` warns in the log of those that are not in
+Faable Flags.

@@ -1,13 +1,24 @@
 import type { FlagKey } from './index.js'
 import { parseTags } from './tags.js'
 
-export type { FlagKey } from './index.js'
+export {
+  createFlagRules,
+  type FlagAnswer,
+  type FlagNeed,
+  type FlagRuleMap,
+  type FlagRules
+} from './rules.js'
+
+export type { Flag, FlagKey } from './index.js'
 
 /** undefined: the session is still loading. null: nobody is logged in. */
 export type UserId = string | null | undefined
 
+/** What is known now. */
 export interface FlagsState {
+  /** `error`: they could not be read yet, and it keeps trying. */
   readonly status: 'loading' | 'ready' | 'error'
+  /** The flags that are on. */
   readonly features: ReadonlySet<FlagKey>
   /** The tags of those features that have any. */
   readonly tags: ReadonlyMap<FlagKey, readonly string[]>
@@ -31,20 +42,27 @@ export interface FlagsAuth {
   ): { data: { subscription: { unsubscribe(): void } } }
 }
 
+/** Reads the flags in the browser. See {@link createFlagsClient}. */
 export interface FlagsClient {
   /** It knows the user by itself, from `auth`: nobody has to call setUser. */
   readonly followsSession?: boolean
+  /** Says who it is. Not needed with `auth`, nor with `<FlagsProvider>`. */
   setUser(id: UserId): void
+  /** Whether the flag is on. False while loading. */
   isEnabled(flag: FlagKey): boolean
   /** The ones that are on; with a tag, only those that have it. */
   enabled(options?: { tag?: string }): FlagKey[]
+  /** The flags that are on, and whether they are known yet. */
   getState(): FlagsState
   /** What the state is for that user, even before setUser is called. */
   getStateFor(id: UserId): FlagsState
   /** What it was before anything was read: for server rendering. */
   getInitialStateFor(id: UserId): FlagsState
+  /** Asks again now. It already does when somebody comes back to the tab. */
   refresh(): Promise<void>
+  /** Calls `listener` when anything changes. Returns how to stop. */
   subscribe(listener: () => void): () => void
+  /** Stops for good. */
   close(): void
 }
 
@@ -52,12 +70,17 @@ interface CommonOptions {
   /** Your Faable Auth client: gives the user, and the token to read with. */
   auth?: FlagsAuth
   /** Known beforehand: the server already put them in the page. */
-  initial?: FlagKey[]
-  /** Also ask every so often, while the tab is visible. Default: false. */
+  initial?: readonly FlagKey[]
+  /**
+   * Also ask every so many ms, while the tab is visible.
+   * @default false
+   */
   refreshMs?: number | false
+  /** Another `fetch`, for your tests. */
   fetch?: typeof fetch
 }
 
+/** With a backend: it decides, and this asks it what to show. */
 export interface BackendOptions extends CommonOptions {
   /** The features route of your own API. */
   url: string
@@ -66,18 +89,20 @@ export interface BackendOptions extends CommonOptions {
   publicKey?: undefined
 }
 
+/** Without a backend: hides what is off, but does not protect it. */
 export interface PublicOptions extends CommonOptions {
   /** The web key (`flp_…`), for a site without a backend. */
   publicKey: string
   /** The ID token, without `auth`. With neither, only what is on for all. */
   getIdToken?: () => Promise<string | null>
   /** On when the flags could not be read. */
-  fallback?: FlagKey[]
+  fallback?: readonly FlagKey[]
   url?: undefined
   /** Another server than https://flags.faable.com. */
   baseUrl?: string
 }
 
+/** What {@link createFlagsClient} takes: `url` or `publicKey`. */
 export type FlagsClientOptions = BackendOptions | PublicOptions
 
 type Tags = ReadonlyMap<string, readonly string[]>
@@ -119,6 +144,22 @@ const parse = (raw: unknown): Answer => {
   }
 }
 
+/**
+ * The flags in the browser. One for the whole app, outside your components.
+ *
+ * @example With a backend, that serves them with `@faable/flags/fastify`
+ * ```ts
+ * const flags = createFlagsClient({ url: '/features', auth })
+ * ```
+ *
+ * @example Without a backend
+ * ```ts
+ * const flags = createFlagsClient({ publicKey: 'flp_…', auth })
+ * ```
+ *
+ * `auth` is your Faable Auth client, from `@faable/auth-js`: the flags follow
+ * its session by themselves.
+ */
 export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
   const isPublic = options.publicKey !== undefined
   const doFetch: typeof fetch =
