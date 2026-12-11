@@ -1,5 +1,8 @@
-import type { FlagsClient, FlagsState } from './client.js'
+import { type FlagsClient, type FlagsState, withTag } from './client.js'
 import type { FlagKey, Flags } from './index.js'
+
+/** `{ export: ['shop'] }` */
+export type TestTags = Partial<Record<FlagKey, string[]>>
 
 export interface TestFlags extends Flags {
   /** Turns a flag on or off, as somebody in the console would. */
@@ -8,7 +11,7 @@ export interface TestFlags extends Flags {
 
 /** The server side without a network: `on` is on for everybody, the rest off. */
 export const createTestFlags = (
-  options: { on?: FlagKey[] } = {}
+  options: { on?: FlagKey[]; tags?: TestTags } = {}
 ): TestFlags => {
   let on: ReadonlySet<string> = new Set(options.on ?? [])
   let revision = 1
@@ -20,7 +23,13 @@ export const createTestFlags = (
       const held = on
       return {
         isEnabled: flag => held.has(flag),
-        enabled: () => [...held].sort() as FlagKey[]
+        tagsOf: flag => [...(options.tags?.[flag] ?? [])],
+        enabled: ({ tag } = {}) =>
+          ([...held] as FlagKey[])
+            .filter(
+              flag => tag === undefined || options.tags?.[flag]?.includes(tag)
+            )
+            .sort()
       }
     },
     onChange: listener => {
@@ -42,15 +51,21 @@ export const createTestFlags = (
 
 /** The browser side without a network. */
 export const createTestFlagsClient = (
-  options: { on?: FlagKey[]; status?: FlagsState['status'] } = {}
+  options: {
+    on?: FlagKey[]
+    tags?: TestTags
+    status?: FlagsState['status']
+  } = {}
 ): FlagsClient => {
   const state: FlagsState = {
     status: options.status ?? 'ready',
-    features: new Set(options.on ?? [])
+    features: new Set(options.on ?? []),
+    tags: new Map(Object.entries(options.tags ?? {}) as [FlagKey, string[]][])
   }
   return {
     setUser: () => {},
     isEnabled: flag => state.features.has(flag),
+    enabled: ({ tag } = {}) => withTag(state, tag).sort(),
     getState: () => state,
     getStateFor: () => state,
     getInitialStateFor: () => state,

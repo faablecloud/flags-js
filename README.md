@@ -79,6 +79,18 @@ const flags = createFlagsClient({
 This **hides**, it does not protect: whoever wants to read your site's code can.
 If it must not be reached, block it in a backend.
 
+## Tags
+
+Give your flags tags in Faable Flags and ask for all that is on with one:
+
+```ts
+req.flags.enabled({ tag: 'checkout' }) // Fastify
+flags.forUser({ id: userId }).enabled({ tag: 'checkout' }) // Node
+const { features } = useFlags({ tag: 'checkout' }) // React, a Set
+```
+
+A site without a backend gets the tags of what it shows, and only those.
+
 ## When something fails
 
 The last answer is kept, in memory and on disk. With neither, only the flags in

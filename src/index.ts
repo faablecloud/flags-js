@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { isObject, parseTags } from './tags.js'
 
 /**
  * Declare your flags here and a misspelled one will not compile:
@@ -22,7 +23,10 @@ export type User = { id: string }
 /** The answers for one user, frozen: they do not change while you hold it. */
 export interface FlagSnapshot {
   isEnabled(flag: FlagKey): boolean
-  enabled(): FlagKey[]
+  /** The ones that are on; with a tag, only those that have it. */
+  enabled(options?: { tag?: string }): FlagKey[]
+  /** The tags of a flag, as they are in Faable Flags. */
+  tagsOf(flag: FlagKey): string[]
 }
 
 export interface FlagsStatus {
@@ -76,11 +80,9 @@ type Config = {
   environment: string
   revision: number
   flags: Map<string, string>
+  tags: Map<string, string[]>
   previewUsers: Set<string>
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** Null unless it is exactly what the service sends. */
 const parseConfig = (raw: unknown): Config | null => {
@@ -102,6 +104,7 @@ const parseConfig = (raw: unknown): Config | null => {
     environment,
     revision: revision as number,
     flags: new Map(Object.entries(flags as Record<string, string>)),
+    tags: parseTags(raw.tags),
     previewUsers: new Set(preview_users)
   }
 }
@@ -298,9 +301,13 @@ export const createFlags = (options: FlagsOptions = {}): Flags => {
       const id = idOf(user)
       return {
         isEnabled: flag => evaluate(from, flag, id),
-        enabled: () => {
+        tagsOf: flag => [...(from?.tags.get(flag) ?? [])],
+        enabled: ({ tag } = {}) => {
           const all = from ? from.flags.keys() : fallback
           return [...new Set([...all, ...overrides.keys()])]
+            .filter(
+              flag => tag === undefined || from?.tags.get(flag)?.includes(tag)
+            )
             .filter(flag => evaluate(from, flag, id))
             .sort() as FlagKey[]
         }

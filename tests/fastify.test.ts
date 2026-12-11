@@ -11,6 +11,7 @@ const flagsFor = (): Flags & { closed: boolean } => {
     ...base,
     closed: false,
     forUser: user => ({
+      tagsOf: () => [],
       isEnabled: f => f === 'live' || (f === 'preview' && user?.id === 'ana'),
       enabled: () => (user?.id === 'ana' ? ['live', 'preview'] : ['live'])
     }),
@@ -60,9 +61,15 @@ test('requireFlag: 401 first, then 403, then in', async () => {
 test('/features gives each user their own, and nothing without one', async () => {
   const { get } = await build()
   const ana = await get('/features', 'ana')
-  expect(ana.json()).toEqual({ features: ['live', 'preview'] })
+  expect(ana.json()).toEqual({
+    features: ['live', 'preview'],
+    tags: {}
+  })
   expect(ana.headers['cache-control']).toBe('private, no-store')
-  expect((await get('/features', 'bob')).json()).toEqual({ features: ['live'] })
+  expect((await get('/features', 'bob')).json()).toEqual({
+    features: ['live'],
+    tags: {}
+  })
   expect((await get('/features')).statusCode).toBe(401)
 })
 
@@ -71,4 +78,20 @@ test('one snapshot per request, and it ends with the app', async () => {
   expect((await get('/same', 'ana')).json()).toEqual({ same: true })
   await app.close()
   expect(flags.closed).toBe(true)
+})
+
+test('/features carries the tags of what is on, and of nothing else', async () => {
+  const app = Fastify()
+  await app.register(flagsPlugin, {
+    flags: createTestFlags({
+      on: ['live'],
+      tags: { live: ['shop'], hidden: ['plan'] }
+    }),
+    features: { path: '/features' }
+  })
+  expect((await app.inject('/features')).json()).toEqual({
+    features: ['live'],
+    tags: { live: ['shop'] }
+  })
+  await app.close()
 })

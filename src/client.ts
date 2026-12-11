@@ -1,4 +1,5 @@
 import type { FlagKey } from './index.js'
+import { parseTags } from './tags.js'
 
 export type { FlagKey } from './index.js'
 
@@ -8,11 +9,15 @@ export type UserId = string | null | undefined
 export interface FlagsState {
   readonly status: 'loading' | 'ready' | 'error'
   readonly features: ReadonlySet<FlagKey>
+  /** The tags of those features that have any. */
+  readonly tags: ReadonlyMap<FlagKey, readonly string[]>
 }
 
 export interface FlagsClient {
   setUser(id: UserId): void
   isEnabled(flag: FlagKey): boolean
+  /** The ones that are on; with a tag, only those that have it. */
+  enabled(options?: { tag?: string }): FlagKey[]
   getState(): FlagsState
   /** What the state is for that user, even before setUser is called. */
   getStateFor(id: UserId): FlagsState
@@ -53,7 +58,8 @@ export interface PublicOptions extends CommonOptions {
 
 export type FlagsClientOptions = BackendOptions | PublicOptions
 
-type Answer = { revision: number; features: ReadonlySet<string> }
+type Tags = ReadonlyMap<string, readonly string[]>
+type Answer = { revision: number; features: ReadonlySet<string>; tags: Tags }
 /** One of the things to read, and how it went. */
 type Part = { answer: Answer | null; failed: boolean }
 
@@ -61,6 +67,13 @@ const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
 const FOCUS_MS = 30_000
 const TIMEOUT_MS = 10_000
 const NONE: ReadonlySet<string> = new Set()
+const NO_TAGS: Tags = new Map()
+
+/** Those of `state` that have the tag; all of them without one. */
+export const withTag = (state: FlagsState, tag?: string): FlagKey[] =>
+  [...state.features].filter(
+    f => tag === undefined || state.tags.get(f)?.includes(tag)
+  )
 
 const hasPage = () =>
   typeof window !== 'undefined' && typeof document !== 'undefined'
@@ -69,16 +82,18 @@ const hidden = () => hasPage() && document.visibilityState === 'hidden'
 const sameState = (a: FlagsState, b: FlagsState) =>
   a.status === b.status &&
   a.features.size === b.features.size &&
-  [...a.features].every(f => b.features.has(f))
+  [...a.features].every(f => b.features.has(f)) &&
+  JSON.stringify([...a.tags]) === JSON.stringify([...b.tags])
 
 const parse = (raw: unknown): Answer => {
-  const { features, revision } = (raw ?? {}) as Record<string, unknown>
+  const { features, revision, tags } = (raw ?? {}) as Record<string, unknown>
   if (!Array.isArray(features) || !features.every(f => typeof f === 'string')) {
     throw new Error('the answer makes no sense')
   }
   return {
     revision: typeof revision === 'number' ? revision : 0,
-    features: new Set(features as string[])
+    features: new Set(features as string[]),
+    tags: parseTags(tags)
   }
 }
 
@@ -117,22 +132,28 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
     start: ReadonlySet<string> | null
   ): FlagsState => {
     if (!isPublic) {
-      if (own.answer) return { status: 'ready', features: own.answer.features }
+      if (own.answer) {
+        const { features, tags } = own.answer
+        return { status: 'ready', features, tags }
+      }
+      const tags = NO_TAGS
       // `initial` belongs to whoever the page was rendered for.
-      if (start && id !== null) return { status: 'ready', features: start }
-      if (id === null) return { status: 'ready', features: NONE }
-      return { status: own.failed ? 'error' : 'loading', features: NONE }
+      if (start && id !== null) {
+        return { status: 'ready', features: start, tags }
+      }
+      if (id === null) return { status: 'ready', features: NONE, tags }
+      return { status: own.failed ? 'error' : 'loading', features: NONE, tags }
     }
-    const features =
+    const answer =
       own.answer && pub.answer
         ? // The newest; on a tie, the one that knows the user.
           pub.answer.revision > own.answer.revision
-          ? pub.answer.features
-          : own.answer.features
-        : (own.answer?.features ??
-          (start && id !== null ? start : undefined) ??
-          pub.answer?.features ??
-          (pub.failed ? fallback : (start ?? NONE)))
+          ? pub.answer
+          : own.answer
+        : (own.answer ?? (start && id !== null ? null : pub.answer))
+    const features =
+      answer?.features ??
+      (start && id !== null ? start : pub.failed ? fallback : (start ?? NONE))
     const needsUser = asksForUser && id !== null
     const part = needsUser ? own : pub
     const status = part.answer
@@ -142,7 +163,7 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
         : id !== undefined && part.failed
           ? 'error'
           : 'loading'
-    return { status, features }
+    return { status, features, tags: answer?.tags ?? NO_TAGS }
   }
 
   /** The state if `id` were the user, from what is known now. */
@@ -284,6 +305,7 @@ export const createFlagsClient = (options: FlagsClientOptions): FlagsClient => {
       if (typeof id === 'string') void read({ released: false, personal: true })
     },
     isEnabled: flag => state.features.has(flag),
+    enabled: ({ tag } = {}) => withTag(state, tag).sort(),
     getState: () => state,
     getStateFor: id => {
       if (id === user) return state

@@ -8,6 +8,7 @@ import {
   useMemo,
   useSyncExternalStore
 } from 'react'
+import { withTag } from './client.js'
 import type { FlagKey, FlagsClient, FlagsState, UserId } from './client.js'
 
 export {
@@ -65,9 +66,16 @@ const whole = (state: FlagsState) => state
 export const useFlag = (flag: FlagKey): boolean =>
   useFlagsState(state => state.features.has(flag)).value
 
-export const useFlags = (): FlagsState & { refresh(): Promise<void> } => {
+/** All that is on; with a tag, only what has it. */
+export const useFlags = ({ tag }: { tag?: string } = {}): FlagsState & {
+  refresh(): Promise<void>
+} => {
   const { value, client } = useFlagsState(whole)
-  return useMemo(() => ({ ...value, refresh: client.refresh }), [value, client])
+  return useMemo(() => {
+    const { status, tags } = value
+    const features = new Set(withTag(value, tag))
+    return { status, features, tags, refresh: client.refresh }
+  }, [value, client, tag])
 }
 
 export interface FeatureProps {

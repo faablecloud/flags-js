@@ -264,3 +264,25 @@ test('closed, it asks no more', async () => {
   await new Promise(done => setTimeout(done, 1300))
   expect(requests.length).toBe(seen)
 })
+
+test('what is on with a tag; a service without tags, or broken ones, is no tags', async () => {
+  reply.body = config({
+    tags: { a: ['shop'], b: ['shop', 'beta'], c: ['shop'], d: 'shop' }
+  })
+  const flags = make()
+  await flags.ready()
+  const ana = flags.forUser({ id: 'ana' })
+  expect(ana.enabled({ tag: 'shop' })).toEqual(['b', 'c'])
+  expect(ana.enabled({ tag: 'beta' })).toEqual(['b'])
+  expect(ana.enabled({ tag: 'nope' })).toEqual([])
+  expect(ana.enabled()).toEqual(['b', 'c'])
+  expect(flags.forUser().enabled({ tag: 'shop' })).toEqual(['c'])
+  expect(ana.tagsOf('b')).toEqual(['shop', 'beta'])
+  expect(ana.tagsOf('d')).toEqual([])
+
+  reply.body = config({ revision: 6, tags: 'nonsense' })
+  const other = make({ cacheFile: false })
+  await other.ready()
+  expect(other.isEnabled('c')).toBe(true)
+  expect(other.forUser().enabled({ tag: 'shop' })).toEqual([])
+})

@@ -185,3 +185,21 @@ test('TestFlagsProvider', async () => {
   )
   expect(box.textContent).toBe('wait')
 })
+
+test('useFlags gives what is on with a tag', async () => {
+  const Tagged = ({ tag }: { tag?: string }) => (
+    <>{[...useFlags({ tag }).features].join()}</>
+  )
+  const page = (tag?: string) =>
+    act(async () =>
+      root.render(
+        <TestFlagsProvider on={['a', 'b']} tags={{ a: ['shop'], c: ['shop'] }}>
+          <Tagged tag={tag} />
+        </TestFlagsProvider>
+      )
+    )
+  await page('shop')
+  expect(box.textContent).toBe('a')
+  await page()
+  expect(box.textContent).toBe('a,b')
+})

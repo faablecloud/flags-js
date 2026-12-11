@@ -330,3 +330,28 @@ test('what a user would see before being set', async () => {
   expect(c.getStateFor('bob')).toBe(bob) // the same object, for React
   expect(see(c)).toEqual(['ready', 'secret'])
 })
+
+test('tags: in the state, and to choose what is on', async () => {
+  const c = backend()
+  const heard = vi.fn()
+  c.subscribe(heard)
+  c.setUser('ana')
+  await tick()
+  await calls[0]!.reply({
+    features: ['b', 'a', 'c'],
+    tags: { a: ['shop'], b: ['shop'] }
+  })
+  expect(c.enabled({ tag: 'shop' })).toEqual(['a', 'b'])
+  expect(c.enabled()).toEqual(['a', 'b', 'c'])
+  expect(c.getState().tags.get('a')).toEqual(['shop'])
+  const times = heard.mock.calls.length
+  // The same features with other tags is a change.
+  void c.refresh()
+  await tick()
+  await calls[1]!.reply({ features: ['b', 'a', 'c'], tags: { c: ['shop'] } })
+  expect(heard.mock.calls.length).toBe(times + 1)
+  expect(c.enabled({ tag: 'shop' })).toEqual(['c'])
+  // Somebody else: nothing is left of the one before.
+  c.setUser('bob')
+  expect(c.enabled({ tag: 'shop' })).toEqual([])
+})

@@ -65,7 +65,11 @@ const plugin = async (app: FastifyInstance, options: FlagsPluginOptions) => {
     const { path, preHandler } = options.features
     app.get(path, preHandler ? { preHandler } : {}, async (req, reply) => {
       reply.header('cache-control', 'private, no-store')
-      return { features: req.flags.enabled() }
+      const features = req.flags.enabled()
+      const tags = features
+        .map(flag => [flag, req.flags.tagsOf(flag)] as const)
+        .filter(([, of]) => of.length)
+      return { features, tags: Object.fromEntries(tags) }
     })
   }
 
